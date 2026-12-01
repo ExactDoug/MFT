@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 
 using System.Security.Cryptography;
@@ -25,6 +25,9 @@ public class FileRecord
 
     private const int BaadSig = 0x44414142;
     private const int FileSig = 0x454c4946;
+
+    //NTFS update sequence protection always works in 512-byte units, even on 4K-native volumes
+    private const int FixupStride = 512;
 
     public FileRecord(byte[] rawBytes, int offset, bool recoverFromSlack)
         : this(rawBytes, offset, recoverFromSlack, null)
@@ -67,39 +70,68 @@ public class FileRecord
         FixupOffset = BitConverter.ToInt16(rawBytes, 0x4);
         FixupEntryCount = BitConverter.ToInt16(rawBytes, 0x6);
 
-        //to build fixup info, take FixupEntryCount x 2 bytes as each are 2 bytes long
-        var fixupTotalLength = FixupEntryCount * 2;
-
-        var fixupBuffer = new byte[fixupTotalLength];
-        Buffer.BlockCopy(rawBytes, FixupOffset, fixupBuffer, 0, fixupTotalLength);
-
         //pull this early so we can check if its free in our fix up value messages
         EntryFlags = (EntryFlag)BitConverter.ToInt16(rawBytes, 0x16);
 
+        //EntryNumber and SequenceNumber are assigned further down, so read them from the header for log messages
+        var logEntryNumber = BitConverter.ToUInt32(rawBytes, 0x2c);
+        var logSequenceNumber = BitConverter.ToUInt16(rawBytes, 0x10);
+
+        //The USA has one sequence number plus one saved word per 512-byte unit (record size / 512 + 1 entries).
+        //Validate the geometry before touching the buffer so a damaged count or offset cannot relocate writes.
+        var expectedEntryCount = rawBytes.Length / FixupStride + 1;
+        var fixupTotalLength = FixupEntryCount * 2;
+
+        var fixupGeometryOk = rawBytes.Length % FixupStride == 0
+                              && FixupEntryCount == expectedEntryCount
+                              && FixupOffset >= 0
+                              && (long)FixupOffset + fixupTotalLength <= rawBytes.Length;
+
+        var fixupBuffer = new byte[Math.Max(fixupTotalLength, 2)];
+
+        if (fixupGeometryOk)
+        {
+            //to build fixup info, take FixupEntryCount x 2 bytes as each are 2 bytes long
+            Buffer.BlockCopy(rawBytes, FixupOffset, fixupBuffer, 0, fixupTotalLength);
+        }
+        else
+        {
+            fixupBuffer = new byte[2];
+        }
+
         FixupData = new FixupData(fixupBuffer);
 
-        FixupOk = true;
+        FixupOk = fixupGeometryOk;
 
-        //fixup verification
-        var counter = 512;
-        foreach (var bytese in FixupData.FixupActual)
+        if (fixupGeometryOk == false)
         {
-            //adjust the offset to where we need to check
-            var fixupOffset = counter - 2;
-
-            var expected = BitConverter.ToInt16(rawBytes, fixupOffset);
-            if (expected != FixupData.FixupExpected && EntryFlags != 0x0)
+            Log.Warning(
+                "Offset: 0x{Offset:X} Entry/seq: 0x{EntryNumber:X}/0x{SequenceNumber:X} Invalid fixup geometry (record size: {RecordSize}, fixup offset: 0x{FixupOffset:X}, entry count: {FixupEntryCount}, expected entry count: {Expected}). Fixups were NOT applied.",
+                Offset, logEntryNumber, logSequenceNumber, rawBytes.Length, FixupOffset, FixupEntryCount, expectedEntryCount);
+        }
+        else
+        {
+            //fixup verification
+            var counter = FixupStride;
+            foreach (var bytese in FixupData.FixupActual)
             {
-                FixupOk = false;
-                Log.Warning(
-                    "Offset: 0x{Offset:X} Entry/seq: 0x{EntryNumber:X}/0x{SequenceNumber:X} Fixup values do not match at 0x{FixupOffset:X}. Expected: 0x{FixupExpected:X2}, actual: 0x{Expected:X2}",
-                    Offset, EntryNumber, SequenceNumber, fixupOffset, FixupData.FixupExpected, expected);
+                //adjust the offset to where we need to check
+                var fixupOffset = counter - 2;
+
+                var expected = BitConverter.ToInt16(rawBytes, fixupOffset);
+                if (expected != FixupData.FixupExpected && EntryFlags != 0x0)
+                {
+                    FixupOk = false;
+                    Log.Warning(
+                        "Offset: 0x{Offset:X} Entry/seq: 0x{EntryNumber:X}/0x{SequenceNumber:X} Fixup values do not match at 0x{FixupOffset:X}. Expected: 0x{FixupExpected:X2}, actual: 0x{Expected:X2}",
+                        Offset, logEntryNumber, logSequenceNumber, fixupOffset, FixupData.FixupExpected, expected);
+                }
+
+                //replace fixup expected with actual bytes. bytese has actual replacement values in it.
+                Buffer.BlockCopy(bytese, 0, rawBytes, fixupOffset, 2);
+
+                counter += FixupStride;
             }
-
-            //replace fixup expected with actual bytes. bytese has actual replacement values in it.
-            Buffer.BlockCopy(bytese, 0, rawBytes, fixupOffset, 2);
-
-            counter += 512;
         }
 
         LogSequenceNumber = BitConverter.ToInt64(rawBytes, 0x8);

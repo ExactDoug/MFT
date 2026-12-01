@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Text;
 
@@ -23,7 +23,8 @@ public class FixupData
     }
 
     /// <summary>
-    ///     the data expected at the end of each 512 byte chunk
+    ///     the data expected at the end of each 512 byte chunk. NTFS update sequence protection
+    ///     always uses 512-byte units, including on 4K-native volumes (record size / 512 + 1 entries).
     /// </summary>
     public short FixupExpected { get; }
 
