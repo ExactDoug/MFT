@@ -73,6 +73,10 @@ public class FileRecord
         //pull this early so we can check if its free in our fix up value messages
         EntryFlags = (EntryFlag)BitConverter.ToInt16(rawBytes, 0x16);
 
+        //EntryNumber and SequenceNumber are assigned further down, so read them from the header for log messages
+        var logEntryNumber = BitConverter.ToUInt32(rawBytes, 0x2c);
+        var logSequenceNumber = BitConverter.ToUInt16(rawBytes, 0x10);
+
         //The USA has one sequence number plus one saved word per 512-byte unit (record size / 512 + 1 entries).
         //Validate the geometry before touching the buffer so a damaged count or offset cannot relocate writes.
         var expectedEntryCount = rawBytes.Length / FixupStride + 1;
@@ -103,7 +107,7 @@ public class FileRecord
         {
             Log.Warning(
                 "Offset: 0x{Offset:X} Entry/seq: 0x{EntryNumber:X}/0x{SequenceNumber:X} Invalid fixup geometry (record size: {RecordSize}, fixup offset: 0x{FixupOffset:X}, entry count: {FixupEntryCount}, expected entry count: {Expected}). Fixups were NOT applied.",
-                Offset, EntryNumber, SequenceNumber, rawBytes.Length, FixupOffset, FixupEntryCount, expectedEntryCount);
+                Offset, logEntryNumber, logSequenceNumber, rawBytes.Length, FixupOffset, FixupEntryCount, expectedEntryCount);
         }
         else
         {
@@ -120,7 +124,7 @@ public class FileRecord
                     FixupOk = false;
                     Log.Warning(
                         "Offset: 0x{Offset:X} Entry/seq: 0x{EntryNumber:X}/0x{SequenceNumber:X} Fixup values do not match at 0x{FixupOffset:X}. Expected: 0x{FixupExpected:X2}, actual: 0x{Expected:X2}",
-                        Offset, EntryNumber, SequenceNumber, fixupOffset, FixupData.FixupExpected, expected);
+                        Offset, logEntryNumber, logSequenceNumber, fixupOffset, FixupData.FixupExpected, expected);
                 }
 
                 //replace fixup expected with actual bytes. bytese has actual replacement values in it.
