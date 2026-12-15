@@ -46,7 +46,13 @@ public class ReparsePoint : Attribute
 
     public ReparsePoint(byte[] rawBytes) : base(rawBytes)
     {
-        if (AttributeContentLength == 0 || AttributeContentLength == 8)
+        if (IsResident && AttributeContentLength >= 4 && ContentOffset >= 0 &&
+            ContentOffset <= rawBytes.Length - 4 && AttributeContentLength <= rawBytes.Length - ContentOffset)
+        {
+            RawTag = BitConverter.ToUInt32(rawBytes, ContentOffset);
+        }
+
+        if (!RawTag.HasValue || AttributeContentLength < 8 || AttributeContentLength == 8)
         {
             SubstituteName = string.Empty;
             PrintName = string.Empty;
@@ -58,7 +64,7 @@ public class ReparsePoint : Attribute
 
         Buffer.BlockCopy(rawBytes, ContentOffset, content, 0, AttributeContentLength);
 
-        var tag = BitConverter.ToUInt32(content, 0);
+        var tag = RawTag.Value;
 
         switch (tag)
         {
@@ -176,6 +182,16 @@ public class ReparsePoint : Attribute
         SubstituteName = string.Empty;
         PrintName = string.Empty;
 
+        // Only link/mount-point tags have this path-buffer layout.
+        if (Tag != ReparsePointTag.SymbolicLink && Tag != ReparsePointTag.MountPoint)
+        {
+            return;
+        }
+        if (content.Length < (Tag == ReparsePointTag.SymbolicLink ? 20 : 16))
+        {
+            return;
+        }
+
         var subNameOffset = BitConverter.ToInt16(content, 8);
         var subNameSize = BitConverter.ToInt16(content, 10);
 
@@ -241,6 +257,7 @@ public class ReparsePoint : Attribute
     public string SubstituteName { get; }
     public string PrintName { get; }
     public ReparsePointTag Tag { get; }
+    public uint? RawTag { get; }
 
     public bool SymlinkFlagRelative { get; }
 

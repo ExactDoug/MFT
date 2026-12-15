@@ -170,41 +170,85 @@ public static class ExtensionMethods
         return l;
     }
 
-    public static ulong GetFileSize(this FileRecord record)
+    /// <summary>Return the primary data stream's authoritative logical size, if present.</summary>
+    public static ulong? GetPrimaryDataSize(this FileRecord record)
     {
         if (record.IsDirectory())
         {
             return 0;
         }
 
-        var fn = record.Attributes.FirstOrDefault(t => t.AttributeType == AttributeType.FileName);
-
-        var datas = record.Attributes.Where(t => t.AttributeType == AttributeType.Data).ToList();
-
-        if (datas.Count >= 1)
+        var data = GetInitialDataAttribute(record, string.Empty);
+        if (data == null)
         {
-            var data = (Data)datas.First();
-
-            if (data.IsResident)
-            {
-                return (ulong)data.ResidentData.Data.LongLength;
-            }
-
-            return data.NonResidentData.ActualSize;
+            return null;
         }
 
-        if (datas.Count != 0)
+        return data.IsResident
+            ? (ulong)data.ResidentData.Data.LongLength
+            : data.NonResidentData.ActualSize;
+    }
+
+    private static Data GetInitialDataAttribute(FileRecord record, string streamName)
+    {
+        Data result = null;
+        foreach (var attribute in record.Attributes)
+        {
+            if (!(attribute is Data data) || !string.Equals(data.Name, streamName, System.StringComparison.Ordinal) ||
+                (!data.IsResident && data.NonResidentData.StartingVirtualClusterNumber != 0))
+            {
+                continue;
+            }
+
+            // Duplicate initial extents are ambiguous, not a license to guess.
+            if (result != null)
+            {
+                return null;
+            }
+            result = data;
+        }
+        return result;
+    }
+
+    /// <summary>
+    /// Attributable data-stream allocation, not total unique physical device use.
+    /// Resident streams have no separately allocated data clusters. Null denotes
+    /// absent, ambiguous, or insufficient metadata. No content access is performed.
+    /// </summary>
+    public static ulong? GetStreamAllocatedSize(this FileRecord record, string streamName = "")
+    {
+        if (record.IsDirectory() && string.IsNullOrEmpty(streamName))
         {
             return 0;
         }
 
-
-        if (fn != null)
+        var data = GetInitialDataAttribute(record, streamName);
+        if (data == null)
         {
-            var fna = (FileName)fn;
-            return fna.FileInfo.LogicalSize;
+            return null;
         }
 
-        return 0;
+        if (data.IsResident)
+        {
+            return 0;
+        }
+
+        var nr = data.NonResidentData;
+        var special = (data.AttributeDataFlag & (AttributeDataFlag.Sparse | AttributeDataFlag.Compressed)) != 0;
+        return special ? nr.TotalAllocatedSize : nr.AllocatedSize;
+    }
+
+    // Preserve legacy return type and fallback for existing consumers. Inventory
+    // consumers should use GetPrimaryDataSize to distinguish unknown from zero.
+    public static ulong GetFileSize(this FileRecord record)
+    {
+        var primary = record.GetPrimaryDataSize();
+        if (primary.HasValue)
+        {
+            return primary.Value;
+        }
+
+        var fn = record.Attributes.FirstOrDefault(t => t.AttributeType == AttributeType.FileName) as FileName;
+        return fn == null ? 0UL : fn.FileInfo.LogicalSize;
     }
 }
