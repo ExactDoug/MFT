@@ -191,6 +191,11 @@ public static class ExtensionMethods
 
     private static Data GetInitialDataAttribute(FileRecord record, string streamName)
     {
+        if (record == null || record.Attributes == null || !record.FixupOk)
+        {
+            return null;
+        }
+
         Data result = null;
         foreach (var attribute in record.Attributes)
         {
@@ -248,7 +253,7 @@ public static class ExtensionMethods
             return primary.Value;
         }
 
-        var fn = record.Attributes.FirstOrDefault(t => t.AttributeType == AttributeType.FileName) as FileName;
+        var fn = record?.Attributes?.FirstOrDefault(t => t.AttributeType == AttributeType.FileName) as FileName;
         return fn == null ? 0UL : fn.FileInfo.LogicalSize;
     }
 }
