@@ -224,6 +224,12 @@ public class ReparsePoint : Attribute
     public string SubstituteName { get; }
     public string PrintName { get; }
     public ReparsePointTag Tag { get; }
+    /// <summary>
+    /// The exact tag as stored, including tags this library does not know. Null means UNKNOWN,
+    /// not "no tag": NTFS can store the reparse data outside the FILE record, and then the tag is
+    /// not in $MFT at all. The file is still a reparse point, and StandardInfo still has the
+    /// ReparsePoint flag. Report it as unknown; <see cref="Tag" /> is then only a default value.
+    /// </summary>
     public uint? RawTag { get; }
 
     public bool SymlinkFlagRelative { get; }
