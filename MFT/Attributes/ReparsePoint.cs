@@ -46,7 +46,13 @@ public class ReparsePoint : Attribute
 
     public ReparsePoint(byte[] rawBytes) : base(rawBytes)
     {
-        if (AttributeContentLength == 0 || AttributeContentLength == 8)
+        if (IsResident && AttributeContentLength >= 4 && ContentOffset >= 0 &&
+            ContentOffset <= rawBytes.Length - 4 && AttributeContentLength <= rawBytes.Length - ContentOffset)
+        {
+            RawTag = BitConverter.ToUInt32(rawBytes, ContentOffset);
+        }
+
+        if (!RawTag.HasValue || AttributeContentLength < 8)
         {
             SubstituteName = string.Empty;
             PrintName = string.Empty;
@@ -58,7 +64,7 @@ public class ReparsePoint : Attribute
 
         Buffer.BlockCopy(rawBytes, ContentOffset, content, 0, AttributeContentLength);
 
-        var tag = BitConverter.ToUInt32(content, 0);
+        var tag = RawTag.Value;
 
         switch (tag)
         {
@@ -171,76 +177,60 @@ public class ReparsePoint : Attribute
             case 0xC0000014:
                 Tag = ReparsePointTag.AppXStrim;
                 break;
+            default:
+                Tag = ReparsePointTag.Unhandled;
+                break;
         }
 
         SubstituteName = string.Empty;
         PrintName = string.Empty;
 
-        var subNameOffset = BitConverter.ToInt16(content, 8);
-        var subNameSize = BitConverter.ToInt16(content, 10);
-
-        if (subNameSize == 0)
+        // Microsoft REPARSE_DATA_BUFFER offsets are relative to PathBuffer,
+        // not the header or one another. Other provider payloads are opaque.
+        if (Tag != ReparsePointTag.SymbolicLink && Tag != ReparsePointTag.MountPoint)
         {
-            Log.Debug("SubstituteName length is 0! Determining PrintName");
-
-            PrintName = Encoding.ASCII.GetString(content, 0xc, content.Length - 0xc).Trim('\0');
-
             return;
         }
 
-        var printNameOffset = BitConverter.ToInt16(content, 12);
-        var printNameSize = BitConverter.ToInt16(content, 14);
-
-        if (Tag != ReparsePointTag.SymbolicLink && Tag != ReparsePointTag.MountPoint)
+        var pathBase = Tag == ReparsePointTag.SymbolicLink ? 20 : 16;
+        var dataEnd = 8 + BitConverter.ToUInt16(content, 4);
+        if (dataEnd < pathBase || dataEnd > content.Length)
         {
             return;
         }
 
         if (Tag == ReparsePointTag.SymbolicLink)
         {
-            var symFlags = BitConverter.ToInt32(content, 16);
-
-            if (symFlags == 0x1)
-            {
-                SymlinkFlagRelative = true;
-            }
-
-            subNameOffset += 4;
+            SymlinkFlagRelative = (BitConverter.ToUInt32(content, 16) & 1) != 0;
         }
 
-        if (subNameSize > 0)
+        SubstituteName = ReadPath(content, pathBase, dataEnd, 8, 10);
+        PrintName = ReadPath(content, pathBase, dataEnd, 12, 14);
+    }
+
+    private static string ReadPath(byte[] content, int pathBase, int end, int offsetField, int lengthField)
+    {
+        var offset = BitConverter.ToUInt16(content, offsetField);
+        var length = BitConverter.ToUInt16(content, lengthField);
+        var start = pathBase + offset;
+        if ((offset & 1) != 0 || (length & 1) != 0 || start > end || length > end - start)
         {
-            if (subNameOffset == 0)
-            {
-                subNameOffset = 0x10;
-            }
-            else
-            {
-                subNameOffset = 0x14;
-            }
-
-            SubstituteName = Encoding.Unicode.GetString(content, subNameOffset, subNameSize);
+            return string.Empty;
         }
 
-        if (printNameSize > 0)
-        {
-            if (printNameOffset == 0)
-            {
-                printNameOffset = (short)(subNameOffset + subNameSize);
-            }
-            else
-            {
-                printNameOffset = (short)(subNameOffset + printNameOffset);
-            }
-
-
-            PrintName = Encoding.Unicode.GetString(content, printNameOffset, printNameSize);
-        }
+        return Encoding.Unicode.GetString(content, start, length);
     }
 
     public string SubstituteName { get; }
     public string PrintName { get; }
     public ReparsePointTag Tag { get; }
+    /// <summary>
+    /// The exact tag as stored, including tags this library does not know. Null means UNKNOWN,
+    /// not "no tag": NTFS can store the reparse data outside the FILE record, and then the tag is
+    /// not in $MFT at all. The file is still a reparse point, and StandardInfo still has the
+    /// ReparsePoint flag. Report it as unknown; <see cref="Tag" /> is then only a default value.
+    /// </summary>
+    public uint? RawTag { get; }
 
     public bool SymlinkFlagRelative { get; }
 

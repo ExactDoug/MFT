@@ -1,0 +1,32 @@
+name: Inventory metadata regression tests
+on:
+  pull_request:
+    paths:
+      - 'MFT/**'
+      - 'MFT.Test/**'
+      - '.github/workflows/inventory-tests.yml'
+  push:
+    branches:
+      - 'fix/compact-inventory-metadata'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  inventory:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '6.0.x'
+      - name: Run inventory metadata tests
+        run: dotnet test MFT.Test/MFT.Test.csproj -f net6.0 --configuration Release --filter FullyQualifiedName~InventoryMetadataTests --logger "trx;LogFileName=inventory.trx"
+      - name: Verify tests were discovered and passed
+        shell: pwsh
+        run: |
+          $r = Get-ChildItem MFT.Test/TestResults -Filter inventory.trx -Recurse | Select-Object -First 1
+          if (-not $r) { throw "No test results" }
+          [xml]$trx = Get-Content $r.FullName -Raw
+          $c = $trx.TestRun.ResultSummary.Counters
+          if ([int]$c.total -lt 17 -or [int]$c.failed -ne 0 -or [int]$c.passed -ne [int]$c.total) { throw "Inventory tests did not all run and pass" }

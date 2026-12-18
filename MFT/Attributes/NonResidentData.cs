@@ -18,6 +18,18 @@ public class NonResidentData
         ActualSize = BitConverter.ToUInt64(rawBytes, 0x30);
         InitializedSize = BitConverter.ToUInt64(rawBytes, 0x38);
 
+        // For sparse/compressed nonresident streams the optional header field
+        // records total allocated bytes. Only the VCN-zero extent is authoritative.
+        var flags = BitConverter.ToUInt16(rawBytes, 0x0c);
+        var nameSize = rawBytes[0x09];
+        var nameOffset = BitConverter.ToUInt16(rawBytes, 0x0a);
+        if (StartingVirtualClusterNumber == 0 && (flags & 0x8001) != 0 &&
+            rawBytes.Length >= 0x48 && offsetToDataRuns >= 0x48 &&
+            (nameSize == 0 || nameOffset >= 0x48))
+        {
+            TotalAllocatedSize = BitConverter.ToUInt64(rawBytes, 0x40);
+        }
+
         var index = (int)offsetToDataRuns; //set index into bytes to start reading offsets
 
         DataRuns = new List<DataRun>();
@@ -59,7 +71,7 @@ public class NonResidentData
 
             index += offsetLength;
 
-            var dr = new DataRun(clusterRunLength, clusterNumber);
+            var dr = new DataRun(clusterRunLength, clusterNumber, offsetLength == 0);
             DataRuns.Add(dr);
 
             drStart = rawBytes[index];
@@ -71,6 +83,7 @@ public class NonResidentData
     public ulong AllocatedSize { get; }
     public ulong ActualSize { get; }
     public ulong InitializedSize { get; }
+    public ulong? TotalAllocatedSize { get; }
     public List<DataRun> DataRuns { get; }
 
     public override string ToString()
